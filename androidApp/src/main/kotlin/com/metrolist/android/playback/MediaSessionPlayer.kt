@@ -347,6 +347,8 @@ class MediaSessionPlayer(
     private val onRemoteVolumeChange: (Float) -> Unit = {},
     private val onQueueChanged: (replacesQueue: Boolean) -> Unit = {},
     private val onQueueCleared: () -> Unit = {},
+    private val onExplicitPlay: () -> Unit = {},
+    private val onExplicitPause: () -> Unit = {},
     private val artworkUri: (String?) -> Uri? = { it?.let(::canonicalArtworkUrl)?.toUri() },
     private val mediaItemResolver: (MediaItem) -> SongItem? = { null },
     currentArtworkUri: (String?) -> Uri? = artworkUri,
@@ -427,7 +429,16 @@ class MediaSessionPlayer(
                 newPosition: Player.PositionInfo,
                 reason: Int,
             ) {
-                if (reason != Player.DISCONTINUITY_REASON_SEEK && reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) return
+                val isRepeatLoop =
+                    reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
+                        oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
+                        oldPosition.positionMs > newPosition.positionMs
+                if (reason != Player.DISCONTINUITY_REASON_SEEK &&
+                    reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT &&
+                    !isRepeatLoop
+                ) {
+                    return
+                }
                 val old = sessionPositionInfo(oldPosition.positionMs)
                 val new = sessionPositionInfo(newPosition.positionMs)
                 listeners.forEach { it.onPositionDiscontinuity(old, new, reason) }
@@ -590,6 +601,7 @@ class MediaSessionPlayer(
     override fun play() {
         if (isPlaybackLockedProvider()) return
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.PLAY), expectedQueue = musicPlayer.queueSnapshot())) return
+        onExplicitPlay()
         setTerminalError(null)
         if (remotePlaybackState?.value?.isConnected == true) {
             onRemotePlaybackChange(true)
@@ -602,12 +614,14 @@ class MediaSessionPlayer(
         if (isPlaybackLockedProvider()) return
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.PAUSE))) return
         if (remotePlaybackState?.value?.isConnected == true) onRemotePlaybackChange(false) else musicPlayer.pause()
+        onExplicitPause()
     }
 
     override fun stop() {
         if (isPlaybackLockedProvider()) return
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.CLEAR))) return
         if (remotePlaybackState?.value?.isConnected == true) onRemoteStop() else musicPlayer.stop()
+        onExplicitPause()
     }
 
     override fun release() {
@@ -676,6 +690,12 @@ class MediaSessionPlayer(
 
             musicPlayer.playbackState == Player.STATE_IDLE && musicPlayer.playbackTransitionPending.value -> {
                 if (musicPlayer.wantsPlayback) Player.STATE_BUFFERING else Player.STATE_READY
+            }
+
+            // A stuck stream completed at EOF idles the player until the next track starts. IDLE would make Media3 drop
+            // the foreground service at once, and Android 17 mutes the next track when it starts in the background.
+            musicPlayer.playbackState == Player.STATE_IDLE && musicPlayer.playbackCompletedAtEof -> {
+                Player.STATE_ENDED
             }
 
             else -> {

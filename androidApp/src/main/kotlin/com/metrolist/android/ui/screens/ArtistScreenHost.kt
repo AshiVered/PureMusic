@@ -57,6 +57,7 @@ import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.CollectionPreviews
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.PopupContent
+import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.screens.ArtistScreen
 import com.metrolist.shared.utils.ShareUrls
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
@@ -73,7 +74,7 @@ fun ArtistScreenHost(
             key = artistId,
             parameters = { parametersOf(artistId) },
         ),
-    onNavigateToAlbum: (String, List<AlbumItem>, String?) -> Unit = { _, _, _ -> },
+    onNavigateToAlbum: (String, String?) -> Unit = { _, _ -> },
     onNavigateToPlaylist: (String, String?) -> Unit = { _, _ -> },
     onNavigateToArtist: (String) -> Unit = {},
     onNavigateToPodcast: (String) -> Unit = {},
@@ -182,6 +183,7 @@ fun ArtistScreenHost(
         }
     }
 
+    val likedSongs by SongLikeState.likedSongs.collectAsState()
     ArtistScreen(
         listState = listState,
         onItemsVisible = viewModel.shared::loadItemMetadata,
@@ -217,7 +219,7 @@ fun ArtistScreenHost(
         errorMessage = uiState.errorMessage,
         onRefresh = ::refresh,
         onAlbumArtworkClick = { album, token ->
-            onNavigateToAlbum(album.id, sections.values.flatten().filterIsInstance<AlbumItem>(), token)
+            onNavigateToAlbum(album.id, token)
         },
         onItemClick = { sectionTitle, item ->
             if (item is SongItem) {
@@ -228,7 +230,7 @@ fun ArtistScreenHost(
             } else {
                 handleItemClick(
                     item,
-                    { id -> onNavigateToAlbum(id, sections.values.flatten().filterIsInstance<AlbumItem>(), null) },
+                    { id -> onNavigateToAlbum(id, null) },
                     onNavigateToArtist,
                     onNavigateToPlaylist,
                     onNavigateToPodcast,
@@ -252,7 +254,7 @@ fun ArtistScreenHost(
                 playerConnection?.playAlbum(item.id, item.title)
             }
         },
-        isSongLiked = { songId -> SongLikeState.likedSongs.any { it.id == songId } },
+        isSongLiked = { songId -> likedSongs.any { it.id == songId } },
         onLikeSong = { SongLikeState.toggleLike(it) },
         onBackClick = onBackClick,
         onMenuClick = { showArtistMenu = true },
@@ -380,12 +382,13 @@ fun ArtistScreenHost(
             PopupContent(selectedMenuSong) { song ->
                 SongMenu(
                     song = song,
-                    isLiked = SongLikeState.isLiked(song.id),
+                    isLiked = SongLikeState.isLikedAsState(song.id),
                     onDismiss = { selectedMenuSong = null },
+                    onStartRadio = playerConnection?.let { connection -> { connection.startRadio(song) } },
                     onPlayNext = { playerConnection?.addToQueue(song, true) },
                     onAddToQueue = { playerConnection?.addToQueue(song) },
                     onLike = { SongLikeState.toggleLike(song) },
-                    onGoToAlbum = { song.album?.id?.let { onNavigateToAlbum(it, emptyList(), null) } },
+                    onGoToAlbum = { song.album?.id?.let { onNavigateToAlbum(it, null) } },
                     onGoToArtist = onNavigateToArtist,
                 )
             }

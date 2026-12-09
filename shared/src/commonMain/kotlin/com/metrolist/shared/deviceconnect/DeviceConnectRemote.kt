@@ -226,7 +226,7 @@ class DeviceConnectRemote(
         enqueue {
             if (isActive || peers.isEmpty() || transferBlocked()) return@enqueue
             if (port?.snapshot()?.playing != false) return@enqueue
-            peers.toList().forEach { send(it, DcSyncMessage(DcSyncMessageType.ATTACH, auto = true)) }
+            peers.toList().forEach { val _ = send(it, DcSyncMessage(DcSyncMessageType.ATTACH, auto = true)) }
         }
     }
 
@@ -285,8 +285,9 @@ class DeviceConnectRemote(
         val stopped = CompletableDeferred<Unit>()
         events.send {
             try {
+                val shouldPause = pause && isActive
                 notifyPeersOfStop()
-                endSession(pause)
+                endSession(shouldPause)
                 peers = emptySet()
                 clockPeers.clear()
                 pitchPeers.clear()
@@ -381,10 +382,11 @@ class DeviceConnectRemote(
         val session = newId()
         if (local.queue.displayedItems.isEmpty()) {
             previousTarget?.let {
-                send(
-                    it,
-                    DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId, pause = true),
-                )
+                val _ =
+                    send(
+                        it,
+                        DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId, pause = true),
+                    )
             }
             beginControlling(deviceId, session, null)
             if (!send(deviceId, DcSyncMessage(DcSyncMessageType.ATTACH))) abortControlling(DcSyncError.UNAVAILABLE)
@@ -403,7 +405,7 @@ class DeviceConnectRemote(
                 queueStateId = newId(),
             )
         if (!fitsTransport(DcSyncMessageType.TRANSFER, snapshot)) return fail(DcSyncError.TOO_LARGE)
-        previousTarget?.let { send(it, DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId, pause = true)) }
+        previousTarget?.let { val _ = send(it, DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId, pause = true)) }
         beginControlling(deviceId, session, snapshot)
         if (!send(deviceId, DcSyncMessage(DcSyncMessageType.TRANSFER, sessionId = session, snapshot = snapshot))) {
             abortControlling(DcSyncError.UNAVAILABLE)
@@ -601,6 +603,7 @@ class DeviceConnectRemote(
     ) {
         val snapshot = message.snapshot ?: return
         if (isFollowing && peerId == state.value.targetId) {
+            if (message.sessionId != state.value.sessionId || snapshot.sessionId != message.sessionId) return
             receiveTransferBack(snapshot)
             return
         }
@@ -610,10 +613,11 @@ class DeviceConnectRemote(
         }
         if (isFollowing) {
             state.value.targetId?.let {
-                send(
-                    it,
-                    DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId, pause = true),
-                )
+                val _ =
+                    send(
+                        it,
+                        DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId, pause = true),
+                    )
             }
             endSession(pause = false)
         }
@@ -668,7 +672,7 @@ class DeviceConnectRemote(
             return
         }
         controllers -= peerId
-        controllers.toList().forEach { send(it, DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = current.sessionId)) }
+        controllers.toList().forEach { val _ = send(it, DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = current.sessionId)) }
         endSession(pause = true)
     }
 
@@ -724,7 +728,8 @@ class DeviceConnectRemote(
         val playback = if (change.playback.queue === current.playback.queue) change.playback else wireQueueCache.sanitize(change.playback)
         val queueChanged =
             !sameDcQueue(current.playback.queue, playback.queue) ||
-                current.playback.explicitRadioQueue != playback.explicitRadioQueue
+                current.playback.explicitRadioQueue != playback.explicitRadioQueue ||
+                current.playback.recommendationsLocked != playback.recommendationsLocked
         if (!(if (queueChanged) validDcPlayback(playback) else validDcPlaybackScalars(playback))) {
             commandError(sender, DcSyncError.INVALID_MESSAGE)
             return
@@ -786,6 +791,7 @@ class DeviceConnectRemote(
         val playingChanged = applyJob?.isActive != true && local.ready && local.playing != current.playback.playing
         val changed =
             queueChanged || trackChanged || local.repeatMode != current.playback.repeatMode ||
+                local.recommendationsLocked != current.playback.recommendationsLocked ||
                 local.title != current.playback.title || local.ready != current.playback.ready || local.volume != current.playback.volume ||
                 local.pitch != current.playback.pitch || playingChanged ||
                 (local.durationMs > 0L && local.durationMs != current.playback.durationMs)
@@ -840,7 +846,9 @@ class DeviceConnectRemote(
         canonical = updated
         publishState()
         port?.acknowledge(updated)
-        if (queueChanged || local.title != current.playback.title) {
+        if (queueChanged || local.title != current.playback.title ||
+            local.recommendationsLocked != current.playback.recommendationsLocked
+        ) {
             broadcastSnapshot()
         } else {
             broadcastUpdate(trackChanged = trackChanged)
@@ -1072,7 +1080,7 @@ class DeviceConnectRemote(
         peerId: String,
         error: DcSyncError,
     ) {
-        send(peerId, DcSyncMessage(DcSyncMessageType.ERROR, sessionId = state.value.sessionId, error = error))
+        val _ = send(peerId, DcSyncMessage(DcSyncMessageType.ERROR, sessionId = state.value.sessionId, error = error))
     }
 
     private fun fail(error: DcSyncError) {
@@ -1081,9 +1089,9 @@ class DeviceConnectRemote(
 
     private suspend fun notifyPeersOfStop() {
         if (isFollowing) {
-            state.value.targetId?.let { send(it, DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId)) }
+            state.value.targetId?.let { val _ = send(it, DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId)) }
         } else {
-            controllers.toList().forEach { send(it, DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId)) }
+            controllers.toList().forEach { val _ = send(it, DcSyncMessage(DcSyncMessageType.RELEASE, sessionId = state.value.sessionId)) }
         }
     }
 
@@ -1097,6 +1105,7 @@ class DeviceConnectRemote(
         tickJob = null
         extendJob?.cancel()
         extendJob = null
+        _state.value = DcSyncState(playbackAvailable = port != null, error = error)
         try {
             port?.setControllerPlayback(null)
             if (pause) port?.setPlaying(false)
@@ -1107,7 +1116,6 @@ class DeviceConnectRemote(
             wireQueueCache.clear()
             controllers.clear()
             lastEndedTrack = -1L
-            _state.value = DcSyncState(playbackAvailable = port != null, error = error)
         }
     }
 

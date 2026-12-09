@@ -11,6 +11,7 @@ import com.metrolist.shared.model.canSwitchToAudioTrack
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.playback.PlaybackCrossfadeController
+import com.metrolist.shared.playback.PlaybackCrossfadeSkip
 import com.metrolist.shared.playback.SleepTimerController
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
 import com.metrolist.shared.playback.playbackCrossfadeDurationMs
@@ -33,6 +34,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,6 +76,8 @@ internal class AndroidQueueTransitions(
         private set
     private val crossfadeCompletionGuard = CrossfadeCompletionGuard()
     private val crossfadeController = PlaybackCrossfadeController<SongItem>()
+    private var crossfadeFramesActive = false
+    private var crossfadeSkip: PlaybackCrossfadeSkip? = null
     val crossfadeState: StateFlow<AndroidCrossfadeState?> = crossfadeController.state
     private val queuePreCacheScheduler = QueuePreCacheScheduler(scope)
     private val deferredSabrCacheSongs = linkedMapOf<String, SongItem>()
@@ -83,6 +88,7 @@ internal class AndroidQueueTransitions(
 
     fun observe(sleepTimer: SleepTimerController) {
         player.consumePreloadedNext = { consumePreloadedNext(player.currentPlaybackInstanceId) }
+        player.skipDuringCrossfade = ::finishCrossfadeForSkip
 
         scope.launch {
             nextTrackPreloadTriggers(
@@ -192,7 +198,14 @@ internal class AndroidQueueTransitions(
             snapshotFlow { Settings.shared.maxSongCacheSize }
                 .distinctUntilChanged()
                 .collect { cacheSize ->
-                    withContext(Dispatchers.IO) { DirectPlaybackCache.clear() }
+                    // Captures that fit the new limit stay, so the song that plays still fills and reaches the cache.
+                    withContext(Dispatchers.IO) {
+                        if (cacheSize == 0) {
+                            DirectPlaybackCache.clear()
+                        } else {
+                            DirectPlaybackCache.retainWithin(playbackCaptureBudgetBytes(cacheSize))
+                        }
+                    }
                     audioCacheManager.sabrPlaybackCache.clear()
                     if (cacheSize == 0) {
                         preCacheJob?.cancel()
@@ -210,6 +223,22 @@ internal class AndroidQueueTransitions(
                                 }
                         }
                     }
+                }
+        }
+
+        // Fetches the rest of the current stream once it plays, so the song reaches the cache before it ends.
+        scope.launch {
+            combine(
+                snapshotFlow { Settings.shared.cacheWholeSongWhilePlaying },
+                player.currentPlaybackResource,
+                PlaybackNetworkStateStore.state.map { it.connected },
+            ) { enabled, resource, connected -> cacheableAudioResource(resource)?.takeIf { enabled && connected && it.isDirectFile } }
+                .distinctUntilChanged()
+                .collectLatest { resource ->
+                    if (resource == null) return@collectLatest
+                    // Waiting for playback keeps the extra requests from slowing the start of the song.
+                    player.isPlaying.first { it }
+                    withContext(Dispatchers.IO) { DirectPlaybackCache.complete(resource) }
                 }
         }
     }
@@ -375,6 +404,8 @@ internal class AndroidQueueTransitions(
             return
         }
         isCrossfading = true
+        crossfadeFramesActive = false
+        crossfadeSkip = null
         crossfadeCompletionGuard.arm(expectedInstanceId)
         crossfadeJob?.cancel()
         crossfadeJob =
@@ -417,6 +448,7 @@ internal class AndroidQueueTransitions(
                     combine(player.wantsPlaybackState, player.isPlaying, player.playbackStateFlow) { requested, playing, state ->
                         requested && (playing || state == Player.STATE_ENDED)
                     }
+                crossfadeFramesActive = true
                 runCrossfadeFrames(playbackActive) {
                     if (AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked) {
                         cancelAndroidCrossfade()
@@ -426,6 +458,7 @@ internal class AndroidQueueTransitions(
                     if (!isPreloadedPlaybackModeCurrent() || !player.isPreloadedPlaybackActive(token)) {
                         val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                         player.setTransitionVolume(100f)
+                        crossfadeFramesActive = false
                         crossfadeController.cancel()
                         crossfadeCompletionGuard.clear()
                         cancelNextTrackPreload()
@@ -444,6 +477,13 @@ internal class AndroidQueueTransitions(
                                 outgoingHasEnded = crossfadeCompletionGuard.hasConsumedCompletion,
                             ),
                         )
+                    crossfadeSkip?.let {
+                        progress =
+                            maxOf(
+                                progress,
+                                it.progress(player.nextPlaybackPositionMs, playing = true, clockSpeed = player.playbackSpeed.value),
+                            )
+                    }
                     val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress)
                     player.setCrossfadeVolumes(outgoingGain * 100f, incomingGain * 100f)
                     crossfadeController.update(
@@ -454,6 +494,8 @@ internal class AndroidQueueTransitions(
                     progress < 1f
                 }
                 crossfadeController.complete()
+                crossfadeFramesActive = false
+                crossfadeSkip = null
                 var advanceAfterAbort = false
                 if (
                     expectedInstanceId == player.currentPlaybackInstanceId && isPreloadedPlaybackModeCurrent() &&
@@ -480,9 +522,20 @@ internal class AndroidQueueTransitions(
             }
     }
 
+    // Skipping during an audible fade finishes it quickly and keeps the incoming track playing instead of restarting it.
+    private fun finishCrossfadeForSkip(): Boolean {
+        val state = crossfadeController.state.value ?: return false
+        if (!crossfadeFramesActive || crossfadeJob?.isActive != true || !player.isPlaying.value || state.progress >= 1f) return false
+        // The incoming position only advances while audio plays, so pauses and late frames cannot skew the skip ramp.
+        if (crossfadeSkip == null) crossfadeSkip = PlaybackCrossfadeSkip(state.progress, player.nextPlaybackPositionMs)
+        return true
+    }
+
     fun cancelAndroidCrossfade() {
         crossfadeJob?.cancel()
         crossfadeJob = null
+        crossfadeFramesActive = false
+        crossfadeSkip = null
         crossfadeController.cancel()
         crossfadeCompletionGuard.clear()
         if (isCrossfading) {

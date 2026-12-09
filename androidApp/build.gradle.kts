@@ -138,7 +138,7 @@ abstract class VerifyComposeResourcesTask : DefaultTask() {
     }
 }
 
-// navigation3-ui 1.3.0-alpha04 drops z-indices of settled scenes that AnimatedContent can still build
+// navigation3-ui 1.3.0-alpha06 drops z-indices of settled scenes that AnimatedContent can still build
 // transitions for, so NavDisplay's zIndices[key] throws NoSuchElementException. A missing z-index reads as 0.
 abstract class NavDisplayZIndexFallback : AsmClassVisitorFactory<InstrumentationParameters.None> {
     override fun createClassVisitor(
@@ -250,7 +250,7 @@ sentry {
 android {
     namespace = "com.metrolist.android"
     compileSdk {
-        version = release(37) { minorApiLevel = 1 }
+        version = release(37) { minorApiLevel = 2 }
     }
     ndkVersion = libs.versions.androidNdk.get()
 
@@ -264,7 +264,7 @@ android {
         applicationId = "com.metrolist.music"
         minSdk = 24
         targetSdk = 37
-        versionCode = 155
+        versionCode = 156
         versionName = appVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -375,6 +375,8 @@ android {
                 setOf(
                     "**/libandroidx.graphics.path.so",
                     "**/libdatastore_shared_counter.so",
+                    // Already stripped by LLD; another NDK strip rewrites its ELF section table.
+                    "**/libopusV2JNI.so",
                     "**/libsentry-android.so",
                     "**/libsentry.so",
                 )
@@ -446,6 +448,7 @@ dependencies {
     implementation(project(":shared"))
 
     implementation(libs.activity)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.lifecycle.process)
     implementation(libs.androidx.work.runtime)
     implementation(libs.shizuku.api)
@@ -465,6 +468,8 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.media3.datasource)
     implementation(libs.media3.ui)
+    implementation(libs.androidx.car.app)
+    implementation(libs.androidx.media)
 
     implementation(libs.coil)
     implementation(libs.coil.network.okhttp)

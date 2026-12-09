@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import zipfile
 from serialization_metadata import generate
 from package import macos_minimum_version
 from verify_linux_audio import verify_linux_audio
+from toolchain import require_patched
 
 ROOT = Path(__file__).resolve().parents[2]
 METADATA = Path(__file__).parent / 'resources/META-INF/native-image/com.metrolist/desktop-experiment'
@@ -61,6 +63,36 @@ def platform_natives(work, target):
              f'org/{javacpp}/*', f'org/{javacpp}-gpl/*', f'{javacpp}/*', f'{javacpp}-gpl/*', JAVACPP_INDEX]
     (directory / 'reachability-metadata.json').write_text(json.dumps({'resources': [{'glob': g} for g in globs]}, indent=2) + '\n')
     return directory
+
+
+TARGET_NATIVE_NAMES = {'linux-x64': ('linux-x64', 'linux-x86-64', 'linux-x86_64'),
+                       'linux-arm64': ('linux-arm64', 'linux-aarch64'),
+                       'macos-arm64': ('macos-arm64', 'darwin-aarch64', 'macosx-arm64'),
+                       'windows-x64': ('windows-x64', 'win32-x64', 'win32-x86-64', 'windows-x86_64')}
+NATIVE_LIBRARY = re.compile(r'\.(so|dll|dylib|jnilib)(\.\d+)*$')
+PLATFORM_NAME = re.compile(r'(linux|darwin|macos|macosx|win32|windows|freebsd|openbsd|dragonflybsd|sunos|aix)-', re.IGNORECASE)
+
+
+def target_classpath(work, target):
+    """Rewrite classpath.txt so JARs carry only the target's natives; resource globs would embed every platform's."""
+    keep = TARGET_NATIVE_NAMES[target]
+    output = work / 'target-jars'
+    output.mkdir(exist_ok=True)
+    entries = []
+    for index, entry in enumerate(filter(None, (work / 'classpath.txt').read_text().strip().split(os.pathsep))):
+        path = Path(entry)
+        if path.is_file() and zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as source:
+                foreign = {info.filename for info in source.infolist() if NATIVE_LIBRARY.search(info.filename)
+                           and PLATFORM_NAME.search(info.filename) and not any(name in info.filename for name in keep)}
+                if foreign:
+                    path = output / f'{index}-{path.name}'
+                    with zipfile.ZipFile(path, 'w') as copy:
+                        for info in source.infolist():
+                            if info.filename not in foreign:
+                                copy.writestr(info, source.read(info))
+        entries.append(str(path))
+    (work / 'classpath.txt').write_text(os.pathsep.join(entries))
 
 
 JAVACPP_INDEX = 'metrolist-javacpp-resources.txt'
@@ -180,6 +212,7 @@ def build(graal, work, target, experiment=False, agent=None):
         raise ValueError('Native Image must build on its supported target OS and architecture')
     if target.startswith('linux-'):
         verify_linux_audio((work / 'classpath.txt').read_text().strip().split(os.pathsep))
+    target_classpath(work, target)
     generate((work / 'classpath.txt').read_text().strip().split(os.pathsep), work / 'serialization-config')
     (work / 'native-tmp').mkdir(parents=True, exist_ok=True)
     macos_version = macos_deployment_target(graal) if target == 'macos-arm64' and not experiment else None
@@ -279,6 +312,7 @@ def main():
     parser.add_argument('--inside-scope', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.work = args.work.resolve(); args.graalvm = args.graalvm.resolve()
+    require_patched(args.graalvm)
     args.work.mkdir(parents=True, exist_ok=True)
     (args.work / 'builder-time.json').unlink(missing_ok=True)
     (args.work / 'build.log').write_text('')

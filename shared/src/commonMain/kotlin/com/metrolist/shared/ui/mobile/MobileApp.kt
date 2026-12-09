@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +36,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -58,7 +61,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -102,7 +104,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import com.metrolist.innertubex.utils.YouTubeUrlParser
@@ -139,6 +145,7 @@ import com.metrolist.shared.generated.resources.error_unknown
 import com.metrolist.shared.generated.resources.export_logs
 import com.metrolist.shared.generated.resources.filter_library
 import com.metrolist.shared.generated.resources.home
+import com.metrolist.shared.generated.resources.home_load_failed
 import com.metrolist.shared.generated.resources.lastfm_session_expired_description
 import com.metrolist.shared.generated.resources.lastfm_session_expired_title
 import com.metrolist.shared.generated.resources.library
@@ -152,6 +159,7 @@ import com.metrolist.shared.generated.resources.offline_mode
 import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.playback_error_no_playable_stream
 import com.metrolist.shared.generated.resources.playback_error_unable_to_play_link
+import com.metrolist.shared.generated.resources.playlist_cover_updated
 import com.metrolist.shared.generated.resources.queue
 import com.metrolist.shared.generated.resources.queued_downloads
 import com.metrolist.shared.generated.resources.removed_downloads
@@ -183,6 +191,7 @@ import com.metrolist.shared.playlistimport.PlaylistImportProgressCard
 import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.scrobble.ScrobbleSessions
 import com.metrolist.shared.settings.MiniPlayerType
+import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.defaultOpenTabRoot
 import com.metrolist.shared.settings.displayName
@@ -201,6 +210,7 @@ import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.BottomSheet
 import com.metrolist.shared.ui.components.COLLAPSED_ANCHOR
 import com.metrolist.shared.ui.components.ChipShelf
+import com.metrolist.shared.ui.components.DynamicNotificationPill
 import com.metrolist.shared.ui.components.EXPANDED_ANCHOR
 import com.metrolist.shared.ui.components.HomeLoadingPlaceholder
 import com.metrolist.shared.ui.components.MiniPlayer
@@ -211,11 +221,13 @@ import com.metrolist.shared.ui.components.SongSwipeActions
 import com.metrolist.shared.ui.components.SwipeBackLayout
 import com.metrolist.shared.ui.components.UnavailableSongSnackbar
 import com.metrolist.shared.ui.components.images.AsyncImage
+import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.components.lyrics.LyricsTranslationSnackbar
 import com.metrolist.shared.ui.components.rememberBottomSheetState
 import com.metrolist.shared.ui.design.expressive.components.ExpressiveMiniPlayerHeight
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.listentogether.ListenTogetherGlobalEvents
+import com.metrolist.shared.ui.localizedYouTubeRequestError
 import com.metrolist.shared.ui.menu.ContentUndoHintsSnackbar
 import com.metrolist.shared.ui.menu.HiddenHomeItemsSnackbar
 import com.metrolist.shared.ui.menu.settingsPage
@@ -315,7 +327,7 @@ fun MobileApp(
     lyricsShareAction: @Composable (PlayerViewModel) -> ((String) -> Unit)?,
     onExportStatistics: suspend (ImageBitmap) -> Boolean,
     onPickPlaylistCover: suspend () -> ByteArray?,
-    onSavePlaylistCover: suspend (PlaylistItem, ByteArray?) -> Result<Unit>,
+    onSavePlaylistCover: suspend (PlaylistItem, ByteArray?, Boolean) -> Result<Unit>,
     touchExplorationEnabled: Boolean,
     resolveAndPlayVideo: suspend (String) -> Boolean,
     systemCountry: String,
@@ -403,7 +415,7 @@ fun MobileApp(
         if (searchState.historyMutationFailures > 0) snackbarHostState.showSnackbar(historyRemovalFailed)
     }
     val playerState by remember(playbackController) {
-        playbackController.state.map { it.copy(positionMs = 0L, bufferedPositionMs = 0L) }.distinctUntilChanged()
+        playbackController.presentationState.map { it.copy(positionMs = 0L, bufferedPositionMs = 0L) }.distinctUntilChanged()
     }.collectAsState(initial = playbackController.state.value.copy(positionMs = 0L, bufferedPositionMs = 0L))
     val listenTogetherRole by listenTogetherManager.role.collectAsState()
     val inListenTogetherRoom by listenTogetherManager.isInRoom.collectAsState()
@@ -480,14 +492,18 @@ fun MobileApp(
     val playlistWorkflow = rememberMobilePlaylistWorkflow(database, scope)
     val pickPlaylistCover = rememberUpdatedState(onPickPlaylistCover)
     val savePlaylistCover = rememberUpdatedState(onSavePlaylistCover)
+    val coverUpdatedMessage = rememberUpdatedState(stringResource(Res.string.playlist_cover_updated))
     val playlistEditor =
         remember(database, scope) {
             MobilePlaylistEditor(
                 scope = scope,
                 canEditRemote = { GlobalYouTubeRepository.instance.canManagePlaylists() },
                 pickCover = { pickPlaylistCover.value() },
-                saveCover = { playlist, bytes ->
-                    savePlaylistCover.value(playlist, bytes).onSuccess { libraryViewModel.refresh(force = true) }
+                saveCover = { playlist, bytes, uploadToYouTube ->
+                    savePlaylistCover.value(playlist, bytes, uploadToYouTube).onSuccess {
+                        libraryViewModel.refresh(force = true)
+                        onSwipeFeedback(coverUpdatedMessage.value)
+                    }
                 },
                 update = { playlist, name, description ->
                     val id = playlist.id
@@ -561,7 +577,7 @@ fun MobileApp(
     }
 
     val shouldOfferContinuePlayback =
-        Settings.shared.promptContinuePlayback && Settings.shared.pendingContinuePlayback
+        Settings.shared.resumeOnOpenMode == ResumeOnOpenMode.ASK && Settings.shared.pendingContinuePlayback
     var continuePlaybackPromptHandled by rememberSaveable { mutableStateOf(false) }
     var showContinuePlaybackPrompt by rememberSaveable { mutableStateOf(false) }
 
@@ -730,7 +746,7 @@ fun MobileApp(
         playbackController.setPlaybackSpeed(Settings.shared.playbackSpeed)
         playbackController.setPlaybackPitch(Settings.shared.playbackPitch)
         GlobalYouTubeRepository.streamResolver?.prewarm()
-        runCatching { UploadNotificationState.refreshOnAppOpen(GlobalYouTubeRepository.instance) }
+        val _ = runCatching { UploadNotificationState.refreshOnAppOpen(GlobalYouTubeRepository.instance) }
     }
 
     LaunchedEffect(homeState.isLoading, homeState.sections.isEmpty()) {
@@ -747,16 +763,11 @@ fun MobileApp(
     }
 
     val adaptiveLayout =
-        currentAdaptiveLayout(AdaptiveFormFactor.TOUCH, forceBottomNavBar = Settings.shared.forceBottomNavBar).let { layout ->
-            if (!layout.navigationSuiteType.isNavigationBar) return@let layout
-            val navType =
-                if (Settings.shared.slimNavBar) {
-                    NavigationSuiteType.ShortNavigationBarCompact
-                } else {
-                    NavigationSuiteType.NavigationBar
-                }
-            layout.copy(navigationSuiteType = navType)
-        }
+        currentAdaptiveLayout(
+            AdaptiveFormFactor.TOUCH,
+            forceBottomNavBar = Settings.shared.forceBottomNavBar,
+            slimNavBar = Settings.shared.slimNavBar,
+        )
     val navigationItems: List<AdaptiveNavigationItem<MobileRoute>> =
         listOf(
             AdaptiveNavigationItem<MobileRoute>(
@@ -813,6 +824,7 @@ fun MobileApp(
             ),
         darkTheme = darkTheme,
         pureBlack = pureBlack,
+        seedFromArtwork = artworkSeedColor != null,
     ) {
         NavigationContentProvider(
             LocalNavigationContainerState provides containers,
@@ -844,7 +856,14 @@ fun MobileApp(
                     snackbarHost = {
                         Column(Modifier.fillMaxWidth()) {
                             PlaylistImportProgressCard()
-                            if (!playerSheetCoversSnackbars) SnackbarHost(snackbarHostState)
+                            if (!playerSheetCoversSnackbars) {
+                                SnackbarHost(
+                                    hostState = snackbarHostState,
+                                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                                ) { snackbarData ->
+                                    DynamicNotificationPill(snackbarData)
+                                }
+                            }
                         }
                     },
                     // The floating bar already reserves the bottom system inset.
@@ -977,7 +996,10 @@ fun MobileApp(
                                 Modifier
                                     .fillMaxWidth()
                                     .then(
-                                        if (isModernMiniPlayer && routeStack.isNotEmpty()) {
+                                        // Without a bar below it, the mini player keeps clear of the home indicator itself.
+                                        if (isModernMiniPlayer &&
+                                            (routeStack.isNotEmpty() || !adaptiveLayout.navigationSuiteType.isNavigationBar)
+                                        ) {
                                             Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
                                         } else {
                                             Modifier
@@ -1109,15 +1131,20 @@ fun MobileApp(
                                                 listState = homeListState,
                                                 onLoadMore = homeViewModel::loadMoreSections,
                                                 modifier = Modifier.fillMaxSize(),
-                                                header = {
-                                                    if (!homeState.error.isNullOrBlank()) {
+                                                header = { _ ->
+                                                    if (homeState.error != null) {
                                                         item(key = "home_error") {
                                                             Column(
                                                                 Modifier.fillMaxWidth().padding(24.dp),
                                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                                                             ) {
-                                                                Text(text.homeUnavailable)
+                                                                Text(
+                                                                    homeState.error?.localizedYouTubeRequestError(
+                                                                        Res.string.home_load_failed,
+                                                                    )
+                                                                        ?: text.homeUnavailable,
+                                                                )
                                                                 Button(
                                                                     onClick = { homeViewModel.refresh {} },
                                                                     shapes = ButtonDefaults.shapes(),
@@ -1365,6 +1392,7 @@ fun MobileApp(
                                                         positionMs = integrationPlayback.positionMs,
                                                         durationMs = integrationPlayback.durationMs,
                                                         isPlaying = integrationPlayback.isPlaying,
+                                                        isLoading = integrationPlayback.isLoading,
                                                     )
                                                 },
                                             onMessage = onSwipeFeedback,
@@ -1884,7 +1912,7 @@ fun MobileApp(
             }
 
             PopupContent(detailsSong) { song ->
-                val state by playbackController.state.collectAsState()
+                val state by playbackController.presentationState.collectAsState(initial = playbackController.state.value)
                 MobileSongDetailsSheet(
                     state = state,
                     song = song,
@@ -1919,7 +1947,7 @@ fun MobileApp(
             }
 
             YouTubeSyncSnackbar(snackbarHostState)
-            PopupVisibility(visible = YouTubeSessionState.showExpiredSessionNotice) {
+            PopupVisibility(visible = YouTubeSessionState.showExpiredSessionNotice.collectAsState().value) {
                 AlertDialog(
                     onDismissRequest = YouTubeSessionState::dismissExpiredSessionNotice,
                     title = { Text(stringResource(Res.string.youtube_session_expired_title)) },
@@ -1942,7 +1970,11 @@ fun MobileApp(
                     },
                 )
             }
-            PopupVisibility(visible = ScrobbleSessions.showLastFmExpiredNotice && !YouTubeSessionState.showExpiredSessionNotice) {
+            PopupVisibility(
+                visible =
+                    ScrobbleSessions.showLastFmExpiredNotice.collectAsState().value &&
+                        !YouTubeSessionState.showExpiredSessionNotice.collectAsState().value,
+            ) {
                 AlertDialog(
                     onDismissRequest = ScrobbleSessions::dismissLastFmExpiredNotice,
                     title = { Text(stringResource(Res.string.lastfm_session_expired_title)) },
@@ -2103,10 +2135,11 @@ fun MobileApp(
                             preserveContentWhenCollapsed = true,
                             morphCollapsedContainer = true,
                             collapsedContent = {
-                                val miniPlayerActive = !sheetState.isExpanded
+                                val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+                                val miniPlayerActive = !sheetState.isExpanded && lifecycleState == Lifecycle.State.RESUMED
                                 val positionMs = playerSession.currentPosition.collectWhilePlayerActive(miniPlayerActive)
                                 val song = playbackState.currentSong
-                                val isLiked = SongLikeState.isLiked(song.id)
+                                val isLiked = SongLikeState.isLikedAsState(song.id)
                                 val artist = song.artists.firstOrNull { !it.id.isNullOrBlank() }
                                 val artistId = artist?.id
                                 val isArtistSubscribed = rememberArtistSubscription(database, artistId)
@@ -2198,7 +2231,20 @@ fun MobileApp(
                         }
                     }
                     if (expandedPlayerVisible) {
-                        SnackbarHost(snackbarHostState, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .windowInsetsPadding(
+                                        WindowInsets.statusBars.union(
+                                            WindowInsets.displayCutout.only(WindowInsetsSides.Top),
+                                        ),
+                                    ).padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                                    .zIndex(100f),
+                        ) { snackbarData ->
+                            DynamicNotificationPill(snackbarData)
+                        }
                     }
                 }
             }
