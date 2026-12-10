@@ -50,6 +50,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.util.EventLogger
 import com.metrolist.android.BuildConfig
 import com.metrolist.innertubex.extraction.generateClientPlaybackNonce
+import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
 import com.metrolist.innertubex.sabr.ExperimentalSabrApi
 import com.metrolist.innertubex.sabr.findSabrProtocolException
 import com.metrolist.shared.deviceconnect.DcLocalPlaybackState
@@ -401,7 +402,9 @@ class ExoPlaybackPlayer(
     private val eventLogger = EventLogger(MUSIC_VIDEO_TAG)
     private val forwardedPlayerListeners = linkedSetOf<Player.Listener>()
     private var preferredAudioDevice: AudioDeviceInfo? = null
-    private var offloadFailed = false
+
+    // Some devices fail offloaded writes mid-track; keep offload off until the system build changes.
+    private var offloadFailed = Settings.shared.audioOffloadFailedBuild == Build.FINGERPRINT
     private val offloadSleepStallTracker = OffloadSleepStallTracker()
     private val sleepingForOffloadState = MutableStateFlow(false)
     private val progressWatchdog = PlaybackProgressWatchdog()
@@ -410,8 +413,8 @@ class ExoPlaybackPlayer(
     private val a2dpMonitor = BluetoothA2dpMonitor(this.context) { maybeRecoverAudioOutput(a2dpStateChanged = true) }
 
     private fun createPlayer(
-        bufferForPlaybackMs: Int = 2_000,
-        bufferForPlaybackAfterRebufferMs: Int = 5_000,
+        bufferForPlaybackMs: Int = 750,
+        bufferForPlaybackAfterRebufferMs: Int = 2_000,
         role: AndroidPlaybackPlayerRole = AndroidPlaybackPlayerRole.PRIMARY,
         audioSessionId: Int = sharedAudioSessionId,
     ): ExoPlayer {
@@ -1102,7 +1105,10 @@ class ExoPlaybackPlayer(
                 resource = resource,
                 resumePlayback = startPlaying,
                 shouldCommit = { requestCounter == token },
-                onPrepareFailure = { error -> reportPlaybackFailure(error ?: IOException("Media3 audio preparation failed")) },
+                onPrepareFailure = { error ->
+                    // Preparation failures come from media sources or replacement players, never the active output.
+                    reportPlaybackFailure(error ?: IOException("Media3 audio preparation failed"), activeOutputFailure = false)
+                },
             )
         }
     }
@@ -3481,7 +3487,7 @@ class ExoPlaybackPlayer(
                 nowMs = now,
             )
         ) {
-            offloadFailed = true
+            markOffloadFailed()
             updateOffloadPreferences(exo)
             nextPlayer?.let { updateOffloadPreferences(it) }
             progressWatchdog.rearm(now)
@@ -3497,6 +3503,14 @@ class ExoPlaybackPlayer(
                     PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
                 ),
             )
+        }
+    }
+
+    private fun markOffloadFailed(activeOutputFailure: Boolean = true) {
+        offloadFailed = true
+        // The preference can be enabled while Media3 chose PCM; only an offloaded output failure applies to the build.
+        if (activeOutputFailure && silenceSupport[exo]?.lastOutputOffloaded == true) {
+            Settings.shared.audioOffloadFailedBuild = Build.FINGERPRINT
         }
     }
 
@@ -3550,14 +3564,17 @@ class ExoPlaybackPlayer(
         onEOFPlaybackInstanceState.tryEmit(completedInstance)
     }
 
-    private fun reportPlaybackFailure(error: Throwable) {
+    private fun reportPlaybackFailure(
+        error: Throwable,
+        activeOutputFailure: Boolean = true,
+    ) {
         if (offloadRequested() && (error as? PlaybackException)?.errorCode in
             setOf(
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
             )
         ) {
-            offloadFailed = true
+            markOffloadFailed(activeOutputFailure)
             updateOffloadPreferences(exo)
             nextPlayer?.let { updateOffloadPreferences(it) }
         }
@@ -3996,8 +4013,22 @@ private fun buildAudioMediaSource(
     deferStart: Boolean = false,
     initialPositionMs: Long = 0L,
 ): MediaSource {
+    val captured =
+        if (Settings.shared.maxSongCacheSize != 0 &&
+            (
+                Settings.shared.devtoolsPlaybackClient == PlaybackClientCatalog.AUTOMATIC_ID ||
+                    Settings.shared.devtoolsPlaybackClient == PlaybackClientCatalog.SABR_FIRST_ID
+            )
+        ) {
+            DirectPlaybackCache.openComplete(resource)
+        } else {
+            null
+        }
     val factory: DataSource.Factory =
-        if (resource.isSabr) {
+        if (captured != null) {
+            captured.also(onAudioSourceOpened)
+            DataSource.Factory { SeekableMediaDataSource(captured) }
+        } else if (resource.isSabr) {
             val bootstrap = resource.sabrBootstrap ?: error("Missing SABR audio bootstrap")
             val source =
                 SabrInputStream(
@@ -4026,9 +4057,15 @@ private fun buildAudioMediaSource(
         } else {
             buildDirectDataSourceFactory(context, resource, false, onResponseStatus, onAudioSourceOpened)
         }
+    val mediaUri =
+        when {
+            captured != null -> "metrolist://captured/${resource.videoId}"
+            resource.isSabr -> "metrolist://sabr/${resource.videoId}"
+            else -> resource.url
+        }
     return buildStreamingMediaSource(
         factory,
-        if (resource.isSabr) "metrolist://sabr/${resource.videoId}" else resource.url,
+        mediaUri,
         resource.mimeType,
         keepBufferDuringNetworkRecovery = true,
         tag = resource,
@@ -4185,6 +4222,7 @@ private fun buildDirectDataSourceFactory(
                 requestHeaders = resource.headers,
                 mediaSize = size,
                 chunkSize = directMediaChunkSize(resource, video),
+                prefetchAhead = !video,
                 targetRequestDurationMs = if (video) null else 10_000L,
                 cacheCapture =
                     if (!video && Settings.shared.maxSongCacheSize != 0) {
@@ -4192,6 +4230,7 @@ private fun buildDirectDataSourceFactory(
                             resource,
                             playbackCaptureDirectory(context),
                             playbackCaptureBudgetBytes(Settings.shared.maxSongCacheSize),
+                            audioQuality = playbackAudioQuality(),
                         )
                     } else {
                         null
