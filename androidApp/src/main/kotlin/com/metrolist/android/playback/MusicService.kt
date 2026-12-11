@@ -133,6 +133,7 @@ import com.metrolist.shared.playback.PlaybackRecoveryAction
 import com.metrolist.shared.playback.PlaybackRecoveryBudget
 import com.metrolist.shared.playback.PlaybackRecoveryPolicy
 import com.metrolist.shared.playback.PlaybackSeekSource
+import com.metrolist.shared.playback.PlaybackSnackbarEvents
 import com.metrolist.shared.playback.QueuePlaybackRequest
 import com.metrolist.shared.playback.SleepTimerController
 import com.metrolist.shared.playback.TokenlessStreamRenewal
@@ -3512,8 +3513,6 @@ class MusicService :
 
     private suspend fun advanceQueueAfterCurrent(completedPlaybackInstanceId: Long? = null) =
         queueCoordinator.advanceQueueAfterCurrent(completedPlaybackInstanceId)
-
-    private suspend fun extendRadioQueue(shouldCommit: () -> Boolean): Boolean = queueCoordinator.extendRadioQueue(shouldCommit)
 
     fun toggleVideoMode() = videoMode.toggleVideoMode()
 
