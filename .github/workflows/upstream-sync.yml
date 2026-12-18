@@ -154,9 +154,20 @@ jobs:
           strings=assets/composeResources/com.metrolist.shared.generated.resources/values/strings.commonMain.cvr
           app_name=$(unzip -p "$apk" "$strings" | sed -n 's/^string|app_name|//p' | base64 -d)
           [ "$app_name" = "PureMusic" ] || { echo "::error::App name in the APK is '$app_name', not PureMusic"; exit 1; }
-          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$apk" | head -3 || true
           cp "$apk" "PureMusic-${{ steps.version.outputs.version }}.apk"
           rm -f "$RUNNER_TEMP/puremusic.keystore"
+
+      # The APK must be signed with the key of the last published release, or users could not update to it.
+      - name: Verify signature
+        if: steps.plan.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          published=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')
+          [ -n "$published" ] || { echo "::error::No published release to compare the signature with"; exit 1; }
+          gh release download "$published" --pattern 'PureMusic-*.apk' --dir "$RUNNER_TEMP/published"
+          bash scripts/puremusic/verify_signature.sh \
+            "PureMusic-${{ steps.version.outputs.version }}.apk" "$RUNNER_TEMP/published/PureMusic-$published.apk"
 
       - name: Release notes
         if: steps.plan.outputs.skip == 'false'
