@@ -31,7 +31,6 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.metrolist.android.MainActivity
-import com.metrolist.android.puremusic.PureMusicPlaybackGate
 import com.metrolist.android.R
 import com.metrolist.android.cast.AndroidMdnsCastDiscovery
 import com.metrolist.android.constants.MediaSessionConstants
@@ -562,6 +561,26 @@ internal sealed interface AutomotiveMediaItemsApplication {
     ) : AutomotiveMediaItemsApplication
 }
 
+// Unverified media-session requests need an arrival order without cancelling accepted playback.
+internal object PlaybackSelections {
+    private var issued = 0L
+
+    @Volatile
+    var current = 0L
+        private set
+
+    @Synchronized
+    fun reserve(): Long = ++issued
+
+    @Synchronized
+    fun select(reserved: Long? = null): Long {
+        val generation = reserved ?: reserve()
+        if (generation <= current) throw CancellationException()
+        current = generation
+        return generation
+    }
+}
+
 class AutomotivePlaybackRequestGate internal constructor(
     private val queueReplacement: (
         songs: List<SongItem>,
@@ -592,16 +611,25 @@ class AutomotivePlaybackRequestGate internal constructor(
 
     @Synchronized
     internal fun cancelPendingRequests() {
-        generation++
+        generation = PlaybackSelections.reserve()
         pendingApplication = null
     }
 
     @Synchronized
-    internal fun start(isGuestPlaybackLocked: Boolean): Long {
-        val requestGeneration = ++generation
+    internal fun isCurrentGeneration(requestGeneration: Long): Boolean =
+        requestGeneration == generation && requestGeneration == PlaybackSelections.current
+
+    @Synchronized
+    internal fun start(
+        isGuestPlaybackLocked: Boolean,
+        reservedGeneration: Long? = null,
+    ): Long {
+        val requestGeneration = reservedGeneration ?: PlaybackSelections.reserve()
+        if (requestGeneration <= generation) throw CancellationException()
+        generation = requestGeneration
         pendingApplication = null
         if (isGuestPlaybackLocked) throw CancellationException()
-        return requestGeneration
+        return PlaybackSelections.select(requestGeneration)
     }
 
     @Synchronized
@@ -617,7 +645,7 @@ class AutomotivePlaybackRequestGate internal constructor(
         songPlaybackMode: AutomotiveSongPlaybackMode? = null,
         canApply: Boolean = true,
     ): MediaSession.MediaItemsWithStartPosition {
-        if (!canApply || requestGeneration != generation || mediaItems.isEmpty()) throw CancellationException()
+        if (!canApply || !isCurrentGeneration(requestGeneration) || mediaItems.isEmpty()) throw CancellationException()
         val originalItems = mediaItems.toList()
         val resolvedItems = originalItems.map { it.withAutomotivePlaybackRequestGeneration(requestGeneration) }
         pendingApplication =
@@ -653,6 +681,7 @@ class AutomotivePlaybackRequestGate internal constructor(
         val requestGeneration = requestGenerations.distinct().singleOrNull() ?: return AutomotiveMediaItemsApplication.Reject
         val pending = pendingApplication
         if (
+            !isCurrentGeneration(requestGeneration) ||
             requestGenerations.size != mediaItems.size ||
             pending?.generation != requestGeneration ||
             pending.resolvedMediaIds != mediaItems.map(MediaItem::mediaId) ||
@@ -759,7 +788,7 @@ internal fun filteredQueueSelection(
     isBlocked: (SongItem) -> Boolean,
 ): Pair<List<SongItem>, Int>? {
     if (songs.isEmpty()) return null
-    PureMusicPlaybackGate.onQueueFiltered(songs.getOrNull(startIndex)) // PUREMUSIC-HOOK: queue-notice
+    com.metrolist.android.puremusic.PureMusicPlaybackGate.onQueueFiltered(songs.getOrNull(startIndex)) // PUREMUSIC-HOOK: queue-notice
     val queue = MusicQueue().apply { setQueue(songs, startIndex.coerceIn(songs.indices)) }
     val queued = queue.items.value
     queue.removeAt(queued.indices.filterTo(mutableSetOf()) { isBlocked(queued[it]) })

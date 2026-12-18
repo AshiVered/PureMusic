@@ -77,6 +77,8 @@ object PureMusicEnforcer {
         if (!PureMusicPolicy.isFeatureAllowed(PureMusicFeature.CAST)) {
             if (s.castEnabled) s.castEnabled = false
             if (s.deviceConnectEnabled) s.deviceConnectEnabled = false
+            // The remote API (and its MCP server) also lets other devices control this one.
+            if (s.remoteApiEnabled) s.remoteApiEnabled = false
         }
         // Crash reports go to the Metrolist developers; PureMusic never sends them.
         if (s.sentryEnabled) s.sentryEnabled = false
@@ -105,6 +107,7 @@ object PureMusicEnforcer {
                     s.listenTogetherEnabled,
                     s.castEnabled,
                     s.deviceConnectEnabled,
+                    s.remoteApiEnabled,
                     s.sentryEnabled,
                 )
             }.collect { enforceNow() }

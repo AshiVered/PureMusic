@@ -36,7 +36,6 @@ HOOKS = {
     "artwork-placeholder": "shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/YTItemCards.kt",
     "playlist-cover": "shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/PlaylistCoverImage.kt",
     "image-hidden": "shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/images/AsyncImage.kt",
-    "image-error": "shared/src/commonMain/kotlin/com/metrolist/shared/ui/components/images/AsyncImage.kt",
     "onboarding-numbering": "androidApp/src/main/kotlin/com/metrolist/android/onboarding/OnboardingScreen.kt",
     "about": "androidApp/src/main/kotlin/com/metrolist/android/ui/screens/settings/AboutScreen.kt",
 }

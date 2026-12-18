@@ -25,7 +25,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.metrolist.android.LocalMiniPlayerBottomInset
-import com.metrolist.android.puremusic.PureMusicArtistGate
 import com.metrolist.android.playback.LocalPlayerConnection
 import com.metrolist.android.ui.component.SwipeGestureHandler
 import com.metrolist.android.ui.components.AnimatedCoverVideo
@@ -82,7 +81,7 @@ fun ArtistScreenHost(
     onNavigateToAboutArtist: (ArtistItem) -> Unit = {},
     onBackClick: () -> Unit = {},
 ) {
-    if (PureMusicArtistGate.blocks(artistId, onBackClick)) return // PUREMUSIC-HOOK: artist-gate
+    if (com.metrolist.android.puremusic.PureMusicArtistGate.blocks(artistId, onBackClick)) return // PUREMUSIC-HOOK: artist-gate
     val shareArtistText = stringResource(Res.string.share_artist)
     val sharePlaylistText = stringResource(Res.string.share_playlist)
     val shareAlbumText = stringResource(Res.string.share_album)
@@ -281,6 +280,10 @@ fun ArtistScreenHost(
         onUnblockClick = { displayArtist?.let { BlockedContent.unblockArtist(it.id) } },
         description = displayArtist?.description?.takeIf(String::isNotBlank) ?: uiState.lastFmBio,
         aboutImageUrl = uiState.lastFmPhotoUrl ?: info?.thumbnail ?: info?.banner,
+        artistLogoUrl =
+            uiState.appleMusicLogoUrl.takeIf {
+                Settings.shared.enableAppleMusicArtistImages || Settings.shared.enableAppleMusicArtistVideos
+            },
         onAboutClick = { info?.let { onNavigateToAboutArtist(it) } },
         headerVideoLayer =
             uiState.appleMusicVideoUrl

@@ -147,9 +147,13 @@ jobs:
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/puremusic.keystore"
           export KEYSTORE_PATH="$RUNNER_TEMP/puremusic.keystore"
-          ./gradlew --console=plain :androidApp:assembleRelease
-          apk=androidApp/build/outputs/apk/release/androidApp-release.apk
-          test -f "$apk" || { echo "::error::Signed APK not found (signing secrets wrong?)"; ls androidApp/build/outputs/apk/release; exit 1; }
+          ./gradlew --console=plain :androidApp:assembleStandardRelease
+          apk=androidApp/build/outputs/apk/standard/release/androidApp-standard-release.apk
+          test -f "$apk" || { echo "::error::Signed APK not found (signing secrets wrong?)"; find androidApp/build/outputs/apk; exit 1; }
+          # Metrolist changes how its string catalogs are built; make sure PureMusic's name still replaces theirs.
+          strings=assets/composeResources/com.metrolist.shared.generated.resources/values/strings.commonMain.cvr
+          app_name=$(unzip -p "$apk" "$strings" | sed -n 's/^string|app_name|//p' | base64 -d)
+          [ "$app_name" = "PureMusic" ] || { echo "::error::App name in the APK is '$app_name', not PureMusic"; exit 1; }
           "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$apk" | head -3 || true
           cp "$apk" "PureMusic-${{ steps.version.outputs.version }}.apk"
           rm -f "$RUNNER_TEMP/puremusic.keystore"

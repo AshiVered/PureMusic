@@ -12,7 +12,6 @@ import com.metrolist.shared.model.isNonMusicalVideo
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isPodcastBrowseId
 import com.metrolist.shared.model.isVideoSong
-import com.metrolist.shared.puremusic.PureMusicPolicy
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,7 +94,7 @@ object BlockedContent {
 
     fun artistIds(): Set<String> = lists().artistIds
 
-    fun isSongBlocked(songId: String?): Boolean = !songId.isNullOrBlank() && songId in songIds()
+    fun isSongBlocked(songId: String?): Boolean = !songId.isNullOrBlank() && (songId in songIds() || songId in AiSongLabels.hiddenIds)
 
     fun isArtistBlocked(artistId: String?): Boolean = !artistId.isNullOrBlank() && artistId in artistIds()
 
@@ -107,7 +106,7 @@ object BlockedContent {
         item: YTItem,
         snapshot: SongBlockSnapshot,
     ): Boolean =
-        PureMusicPolicy.restricts(item) || // PUREMUSIC-HOOK: item-filter
+        com.metrolist.shared.puremusic.PureMusicPolicy.restricts(item) || // PUREMUSIC-HOOK: item-filter
             when (item) {
             is SongItem -> {
                 snapshot.isBlocked(item)
@@ -248,6 +247,7 @@ object BlockedContent {
         val lists = lists()
         return SongBlockSnapshot(
             songIds = lists.songIds,
+            aiSongIds = AiSongLabels.hiddenIds,
             artistIds = lists.artistIds,
             artistNames = lists.artistNames,
             explicitOnly = Settings.shared.explicitOnly,
@@ -265,6 +265,7 @@ object BlockedContent {
 @ConsistentCopyVisibility
 data class SongBlockSnapshot internal constructor(
     private val songIds: Set<String>,
+    private val aiSongIds: Set<String>,
     private val artistIds: Set<String>,
     private val artistNames: Set<String>,
     private val explicitOnly: Boolean,
@@ -279,9 +280,10 @@ data class SongBlockSnapshot internal constructor(
     internal fun isArtistBlocked(artist: ArtistTiny): Boolean = artist.isBlockedBy(artistIds, artistNames)
 
     fun isBlocked(song: SongItem): Boolean {
-        if (PureMusicPolicy.restricts(song)) return true // PUREMUSIC-HOOK: song-filter
+        if (com.metrolist.shared.puremusic.PureMusicPolicy.restricts(song)) return true // PUREMUSIC-HOOK: song-filter
         if (song.isUnavailable) return false
         return song.id in songIds ||
+            (!song.isLocal && !song.isUploaded && !song.isPodcast && song.id in aiSongIds) ||
             song.artists.any { it.isBlockedBy(artistIds, artistNames) } ||
             song.canonicalArtists.orEmpty().any { it.isBlockedBy(artistIds, artistNames) } ||
             (!explicitOnly && hideExplicit && song.isExplicit) ||

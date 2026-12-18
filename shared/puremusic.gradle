@@ -1,7 +1,9 @@
 // PureMusic overrides for the shared module (see the PUREMUSIC-HOOK at the end of build.gradle.kts).
 // The app name is replaced in the string catalogs at build time, so Metrolist's catalogs (maintained by
 // their Weblate) stay untouched and upstream merges never conflict. Keep in sync with androidApp/puremusic.gradle.
-tasks.named("prepareComposeResourceAliases") {
+def brandedCatalog = tasks.register("pureMusicBrandedComposeResources", Sync) {
+    from("src/commonMain/composeResources")
+    into(layout.buildDirectory.dir("generated/puremusic/composeResources"))
     inputs.file("puremusic.gradle")
     filesMatching("**/strings.xml") {
         filter { String line ->
@@ -10,3 +12,5 @@ tasks.named("prepareComposeResourceAliases") {
         }
     }
 }
+
+compose.resources.customDirectory("commonMain", layout.dir(brandedCatalog.map { it.destinationDir }))

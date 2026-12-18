@@ -13,7 +13,6 @@ import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.ArtistPageResult
 import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.SongItem
-import com.metrolist.shared.puremusic.PureMusicPageContext
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.utils.monthlyListenersCount
 import kotlinx.serialization.json.JsonObject
@@ -298,7 +297,7 @@ internal object YouTubeArtistParser {
                 .takeIf { it.isNotEmpty() }
                 ?.let { sections[key] = it }
         }
-        PureMusicPageContext.attributeArtistPage(sections, channelId, title) // PUREMUSIC-HOOK: channel-page
+        com.metrolist.shared.puremusic.PureMusicPageContext.attributeArtistPage(sections, channelId, title) // PUREMUSIC-HOOK: channel-page
         return BlockedContent.filterArtistPage(ArtistPageResult(sections, sectionBrowseIds)).let { page ->
             page.copy(sections = artistSectionsWithLatestRelease(page.sections))
         }

@@ -15,7 +15,6 @@ import coil3.memory.MemoryCache
 import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.CachePolicy
-import com.metrolist.android.puremusic.PureMusicImageInterceptor
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import com.metrolist.android.playback.DownloadedArtwork
@@ -49,7 +48,7 @@ fun createAppImageLoader(context: Context): ImageLoader {
         ImageLoader
             .Builder(appContext)
             .components {
-                add(PureMusicImageInterceptor) // PUREMUSIC-HOOK: image-interceptor
+                add(com.metrolist.android.puremusic.PureMusicImageInterceptor) // PUREMUSIC-HOOK: image-interceptor
                 add(DownloadedArtworkFallbackInterceptor(appContext))
                 add(ArtworkSizingInterceptor { imageLoader })
                 add(

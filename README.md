@@ -44,7 +44,7 @@ For a PureMusic feature release, bump `pureMusicVersion` in `androidApp/puremusi
 
 ## Building
 
-Requires JDK 21 (Gradle provisions Temurin 25), the Android SDK, NDK 30.0.16248370 and CMake 4.1.2.
+Requires JDK 25 (25.0.5.1 or newer), the Android SDK, NDK 30.0.16248370 and CMake 4.1.2.
 
 ```sh
 ./gradlew :androidApp:assembleDebug
