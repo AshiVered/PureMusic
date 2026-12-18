@@ -1231,7 +1231,7 @@ class Settings(
         (settings as? FlushableSettings)?.flush()
     }
 
-    internal val pureMusicStore: KmpSettings get() = settings // PUREMUSIC-HOOK: settings-store
+    internal val pureMusicStore: com.russhwolf.settings.Settings get() = settings // PUREMUSIC-HOOK: settings-store
 
     private fun exportSettings(excludedKeys: Set<String>): PortableSettings =
         PortableSettings(
