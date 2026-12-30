@@ -12,6 +12,9 @@ import subprocess
 
 UPSTREAM_REPO = "https://github.com/MetrolistGroup/Metrolist"
 
+# GitHub rejects release notes over 125000 characters; the rest is left for the other text.
+MAX_UPSTREAM_CHARS = 100_000
+
 SECTIONS = [
     ("New features", ("feat",)),
     ("Fixes", ("fix",)),
@@ -47,6 +50,19 @@ def clean(subject: str) -> str:
     return subject[:1].upper() + subject[1:]
 
 
+def shorten(grouped: dict[str, list[str]], limit: int) -> None:
+    """Drops the oldest entries, least important sections first, until the lists fit in [limit] characters."""
+    excess = sum(len(line) + 1 for items in grouped.values() for line in items) - limit
+    for title in ["Other changes", *[t for t, _ in reversed(SECTIONS)]]:
+        items = grouped.get(title, [])
+        dropped = 0
+        while items and excess > 0:
+            excess -= len(items.pop()) + 1
+            dropped += 1
+        if dropped:
+            items.append(f"- … and {dropped} more, see the full changes below")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("old")
@@ -63,6 +79,7 @@ def main() -> None:
     grouped: dict[str, list[str]] = {}
     for sha, subject in upstream:
         grouped.setdefault(section_of(subject), []).append(f"- {clean(subject)} (`{sha}`)")
+    shorten(grouped, MAX_UPSTREAM_CHARS)
 
     synced = a.upstream_name or f"`{git('rev-parse', '--short', a.new).strip()}`"
     lines = [f"PureMusic {a.version}: synced with Metrolist {synced}.", ""]
