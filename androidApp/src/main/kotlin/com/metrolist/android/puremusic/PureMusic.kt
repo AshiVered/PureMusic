@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.compose.runtime.snapshotFlow
 import coil3.SingletonImageLoader
+import com.metrolist.android.App
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.puremusic_content_blocked
 import com.metrolist.shared.puremusic.PureMusicEnforcer
@@ -23,12 +24,23 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
+import java.lang.ref.WeakReference
 
-/** Entry point for everything PureMusic adds to the Android app. Called once from `App.initializeApp`. */
+/**
+ * Entry point for everything PureMusic adds to the Android app. Metrolist starts up in the background, so
+ * [watchActivities] runs in `App.onCreate` and [install] once the settings are ready, before playback starts.
+ */
 object PureMusic {
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
     private var lastNoticeAt = 0L
     private lateinit var appContext: Context
+    private var installed = false
+    private var resumedActivity: WeakReference<Activity>? = null
+
+    /** Tracks the visible screen from the first one on, because a screen may be shown before [install] runs. */
+    fun watchActivities(application: Application) {
+        application.registerActivityLifecycleCallbacks(LockRedirect)
+    }
 
     fun install(application: Application) {
         appContext = application.applicationContext
@@ -40,8 +52,9 @@ object PureMusic {
                 if (!allowed) SingletonImageLoader.get(application).memoryCache?.clear()
             }
         }
-        application.registerActivityLifecycleCallbacks(LockRedirect)
         PureMusicSettingsHome.onOpenControl = { PureMusicControlActivity.start(appContext) }
+        installed = true
+        resumedActivity?.get()?.let(::redirectIfLocked)
     }
 
     /** Shows the "blocked by your settings" toast, at most once every few seconds. */
@@ -55,12 +68,17 @@ object PureMusic {
         }
     }
 
+    private fun redirectIfLocked(activity: Activity) {
+        // Settings are not ready before [install], and a failed startup shows its own recovery screen.
+        if (!installed || App.instance.recovery.isRecovering) return
+        if (PureMusicPolicy.isLocked && activity !is PureMusicControlActivity) PureMusicControlActivity.start(activity)
+    }
+
     /** While the app is locked, any screen other than the control screen sends the user to it. */
     private object LockRedirect : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(activity: Activity) {
-            if (PureMusicPolicy.isLocked && activity !is PureMusicControlActivity) {
-                PureMusicControlActivity.start(activity)
-            }
+            resumedActivity = WeakReference(activity)
+            redirectIfLocked(activity)
         }
 
         override fun onActivityCreated(
@@ -70,7 +88,9 @@ object PureMusic {
 
         override fun onActivityStarted(activity: Activity) = Unit
 
-        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) {
+            if (resumedActivity?.get() === activity) resumedActivity = null
+        }
 
         override fun onActivityStopped(activity: Activity) = Unit
 

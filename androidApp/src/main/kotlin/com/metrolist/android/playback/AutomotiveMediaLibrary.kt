@@ -479,7 +479,7 @@ internal class AutomotiveMediaLibrary(
                 }
             }
             if (identity != currentHomeIdentity()) return@withLock emptyList()
-            BlockedContent.filterItems(homeItems).mapNotNull { item ->
+            BlockedContent.filterItems(homeItems, BlockedContent.feedSnapshot()).mapNotNull { item ->
                 when (item) {
                     is SongItem -> {
                         song(item)
@@ -663,6 +663,7 @@ internal class AutomotiveMediaLibrary(
                         .albumsByNameAsc(includeBookmarked = true)
                         .first()
                         .filterNot { album -> album.artists.any { it.id.isNotBlank() && it.id in blockedArtistIds } }
+                        .filterNot { album -> com.metrolist.shared.puremusic.PureMusicPolicy.restricts(AlbumItem(album.id, album.title, album.thumbnailUrl, album.artists.map { ArtistTiny(it.id, it.name) })) } // PUREMUSIC-HOOK: auto-albums
                         .map { album ->
                             folder(
                                 mediaId = AutomotiveMediaIds.album(album.id),
@@ -681,6 +682,7 @@ internal class AutomotiveMediaLibrary(
                         .artistsByNameAsc(includeBookmarked = true)
                         .first()
                         .filterNot { it.id.isNotBlank() && it.id in blockedArtistIds }
+                        .filterNot { com.metrolist.shared.puremusic.PureMusicPolicy.restricts(ArtistItem(it.id, it.title, it.thumbnailUrl)) } // PUREMUSIC-HOOK: auto-artists
                         .map { artist ->
                             folder(
                                 mediaId = AutomotiveMediaIds.artist(artist.id),
@@ -1319,6 +1321,7 @@ internal class AutomotiveMediaLibrary(
                         .firstOrNull { artist ->
                             artist.id.isNotBlank() &&
                                 artist.id !in BlockedContent.artistIds() &&
+                                !com.metrolist.shared.puremusic.PureMusicPolicy.restricts(ArtistItem(artist.id, artist.title, artist.thumbnailUrl)) && // PUREMUSIC-HOOK: auto-voice-conflict
                                 matchesArtistName(
                                     artist.title,
                                     ArtistNameAliases.resolve(artist.id, artist.title),
@@ -1361,6 +1364,7 @@ internal class AutomotiveMediaLibrary(
                     .first()
                     .filterNot { it.id.isNotBlank() && it.id in blockedArtistIds }
                     .map { ArtistItem(it.id, it.title, it.thumbnailUrl) }
+                    .filterNot { com.metrolist.shared.puremusic.PureMusicPolicy.restricts(it) } // PUREMUSIC-HOOK: auto-voice-artist
             exactLibraryArtist =
                 artists.firstOrNull { matchesArtistName(it.title, it.displayTitle, request.searchQuery) }
             if (request.focus == VoiceSearchFocus.ARTIST) {
@@ -2014,7 +2018,7 @@ internal class AutomotiveMediaLibrary(
             ) {
                 val next =
                     state.page?.let { repository.continuePlaylistPage(it, applyContentFilters = false) }
-                        ?: repository.getPlaylistPageData(playlistId, applyContentFilters = false)
+                        ?: repository.getPlaylistPageData(playlistId, applyContentFilters = false, useLocalCache = !refresh)
                 if (identity != currentHomeIdentity()) return@withLock emptyList()
                 state.page = next
                 requests += 1

@@ -44,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import com.metrolist.android.App
 import com.metrolist.android.ui.theme.MetrolistTheme
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.puremusic_approved_artists
@@ -58,6 +60,8 @@ import com.metrolist.shared.generated.resources.puremusic_unlock
 import com.metrolist.shared.generated.resources.puremusic_wrong_password
 import com.metrolist.shared.puremusic.PureMusicSettings
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -68,6 +72,24 @@ class PureMusicControlActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val startup = App.instance.startup
+        if (startup.isReady) {
+            showControl()
+            return
+        }
+        // Android can reopen this screen in a new process, before the settings are ready.
+        lifecycleScope.launch {
+            try {
+                startup.await()
+            } catch (error: CancellationException) {
+                finish()
+                throw error
+            }
+            showControl()
+        }
+    }
+
+    private fun showControl() {
         setContent {
             MetrolistTheme {
                 ControlRoot(onClose = ::finish)
