@@ -30,7 +30,7 @@ object PureMusicSettingsHome {
         SettingsNavigationRow(
             title = stringResource(Res.string.puremusic_control_title),
             subtitle = stringResource(Res.string.puremusic_control_description),
-            icon = MetrolistIcons.Outlined.Shield,
+            icon = MetrolistIcons.Outlined.Security,
             first = true,
             last = true,
             onClick = open,

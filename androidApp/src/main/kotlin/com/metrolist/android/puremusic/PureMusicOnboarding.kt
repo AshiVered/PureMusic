@@ -128,7 +128,7 @@ object PureMusicOnboarding {
             ) {
                 Column(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = 24.dp, vertical = 32.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Icon(MetrolistIcons.Outlined.Shield, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                        Icon(MetrolistIcons.Outlined.Security, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
                         Text(
                             stringResource(Res.string.onboarding_step_of, 2, stepCount),
                             style = MaterialTheme.typography.labelLarge,
