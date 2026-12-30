@@ -36,6 +36,7 @@ import com.metrolist.android.LocalStartupPresentation
 import com.metrolist.android.playback.LocalPlayerConnection
 import com.metrolist.android.ui.component.tabContentTopPadding
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.puremusic_home_empty
 import com.metrolist.shared.generated.resources.puremusic_home_title
 import com.metrolist.shared.generated.resources.puremusic_refresh
@@ -111,8 +112,16 @@ fun PureMusicHomeScreen(
                     item = item,
                     onClick = { if (item is PodcastItem) onNavigateToPodcast(item.id) else onNavigateToAlbum(item.id) },
                     onArtistClick = onNavigateToArtist,
-                    onAlbumClick = onNavigateToAlbum,
-                    onAlbumPlay = if (item is AlbumItem) ({ playerConnection?.playAlbum(item.id, item.title) }) else null,
+                    trailingContent =
+                        if (item is AlbumItem) {
+                            {
+                                IconButton(onClick = { playerConnection?.playAlbum(item.id, item.title) }) {
+                                    Icon(MetrolistIcons.Filled.PlayArrow, contentDescription = stringResource(Res.string.play))
+                                }
+                            }
+                        } else {
+                            null
+                        },
                 )
             }
         }
