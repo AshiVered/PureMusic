@@ -30,7 +30,7 @@ PureMusic keeps its changes small so Metrolist updates can be merged automatical
 
 `.github/workflows/upstream-sync.yml` runs daily (and on demand from the Actions tab):
 
-1. Fetches Metrolist's `main`; stops if there is nothing new.
+1. Fetches Metrolist's latest stable release; stops if it is already merged.
 2. Merges it (`scripts/puremusic/merge_upstream.sh`). Metrolist's workflows, FUNDING and README conflicts are resolved automatically; any other conflict stops the run and opens an issue.
 3. Verifies every PureMusic hook is still in place (`scripts/puremusic/check_hooks.py`).
 4. Bumps the version (0.3 → 0.3.1 …) and builds a signed release APK.

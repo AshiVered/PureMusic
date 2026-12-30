@@ -1,4 +1,4 @@
-# PureMusic: merge new Metrolist commits, verify the PureMusic hooks, build a signed APK and draft a release.
+# PureMusic: merge the latest stable Metrolist release, verify the PureMusic hooks, build a signed APK and draft a release.
 #
 # Runs daily and on demand. Nothing is published automatically: the result is a *draft* release that you
 # test and publish yourself. Any problem (merge conflict, missing hook, build failure) opens an issue.
@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       release_without_upstream:
-        description: Build a release even if Metrolist has no new commits (for PureMusic-only changes)
+        description: Build a release even if Metrolist has no new stable release (for PureMusic-only changes)
         type: boolean
         default: false
 
@@ -32,8 +32,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  UPSTREAM_REPO: https://github.com/MetrolistGroup/Metrolist.git
-  UPSTREAM_BRANCH: main
+  UPSTREAM_REPO: MetrolistGroup/Metrolist
 
 jobs:
   sync:
@@ -68,7 +67,17 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Fetch Metrolist
-        run: git fetch --no-tags "$UPSTREAM_REPO" "$UPSTREAM_BRANCH:refs/remotes/upstream/main"
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Stable releases only: Metrolist's main changes daily and conflicts with the PureMusic hooks far more often.
+          tag=$(gh api "repos/$UPSTREAM_REPO/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::Unexpected Metrolist release tag '$tag'"; exit 1; }
+          echo "Latest stable Metrolist release: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # --no-tags and a separate ref keep Metrolist's tags out of the PureMusic release tags.
+          git fetch --no-tags "https://github.com/$UPSTREAM_REPO.git" "refs/tags/$tag:refs/remotes/upstream/stable"
 
       - name: Plan
         id: plan
@@ -76,15 +85,15 @@ jobs:
           # Release notes cover Metrolist changes since the last *published* release (tags of drafts do
           # not exist yet), so skipping a draft never loses its changes from the next notes.
           previous=$(git describe --tags --abbrev=0 2>/dev/null || true)
-          old=$(git merge-base "${previous:-HEAD}" upstream/main)
-          new=$(git rev-parse upstream/main)
-          count=$(git rev-list --count HEAD..upstream/main)
+          old=$(git merge-base "${previous:-HEAD}" upstream/stable)
+          new=$(git rev-parse upstream/stable)
+          count=$(git rev-list --count HEAD..upstream/stable)
           echo "old=$old" >> "$GITHUB_OUTPUT"
           echo "new=$new" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
           if [ "$count" = "0" ] && [ "${{ inputs.release_without_upstream }}" != "true" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Metrolist has no new commits. Nothing to do."
+            echo "Metrolist has no new stable release. Nothing to do."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "Metrolist commits to merge: $count"
@@ -92,7 +101,7 @@ jobs:
 
       - name: Merge Metrolist
         if: steps.plan.outputs.skip == 'false' && steps.plan.outputs.count != '0'
-        run: bash scripts/puremusic/merge_upstream.sh upstream/main
+        run: bash scripts/puremusic/merge_upstream.sh upstream/stable "${{ steps.upstream.outputs.tag }}"
 
       - name: Submodules
         if: steps.plan.outputs.skip == 'false'
@@ -174,13 +183,14 @@ jobs:
         run: |
           previous=$(git describe --tags --abbrev=0 2>/dev/null || true)
           python3 scripts/puremusic/changelog.py "${{ steps.plan.outputs.old }}" "${{ steps.plan.outputs.new }}" \
-            "${{ steps.version.outputs.version }}" ${previous:+--pure-from "$previous"} > release-notes.md
+            "${{ steps.version.outputs.version }}" --upstream-name "${{ steps.upstream.outputs.tag }}" \
+            ${previous:+--pure-from "$previous"} > release-notes.md
           cat release-notes.md
 
       - name: Push
         if: steps.plan.outputs.skip == 'false'
         run: |
-          git commit -q -m "Release PureMusic ${{ steps.version.outputs.version }}" -m "Synced with Metrolist ${{ steps.plan.outputs.new }}."
+          git commit -q -m "Release PureMusic ${{ steps.version.outputs.version }}" -m "Synced with Metrolist ${{ steps.upstream.outputs.tag }} (${{ steps.plan.outputs.new }})."
           git push origin HEAD:main
 
       - name: Draft release
@@ -200,7 +210,7 @@ jobs:
         run: |
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           {
-            echo "The automatic Metrolist sync failed. Nothing was pushed or released."
+            echo "The automatic sync with Metrolist ${{ steps.upstream.outputs.tag }} failed. Nothing was released."
             echo
             echo "Run: $run_url"
             if [ -f conflicts.txt ]; then

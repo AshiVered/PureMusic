@@ -53,6 +53,7 @@ def main() -> None:
     p.add_argument("new")
     p.add_argument("version")
     p.add_argument("--pure-from", help="previous PureMusic release ref, to list PureMusic's own commits")
+    p.add_argument("--upstream-name", help="Metrolist release name shown in the notes")
     a = p.parse_args()
 
     # PureMusic is Android only: skip commits scoped to the desktop or iOS apps.
@@ -63,7 +64,8 @@ def main() -> None:
     for sha, subject in upstream:
         grouped.setdefault(section_of(subject), []).append(f"- {clean(subject)} (`{sha}`)")
 
-    lines = [f"PureMusic {a.version}: synced with Metrolist `{git('rev-parse', '--short', a.new).strip()}`.", ""]
+    synced = a.upstream_name or f"`{git('rev-parse', '--short', a.new).strip()}`"
+    lines = [f"PureMusic {a.version}: synced with Metrolist {synced}.", ""]
 
     if a.pure_from:
         own = [

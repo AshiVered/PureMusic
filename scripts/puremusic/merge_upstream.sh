@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Merge Metrolist's main into the current branch, keeping PureMusic's changes.
+# Merge a Metrolist release into the current branch, keeping PureMusic's changes.
 #
-# Usage: merge_upstream.sh <upstream-ref>
+# Usage: merge_upstream.sh <upstream-ref> [name]
 #
 # Conflicts PureMusic always resolves the same way are handled here:
 #   - .github/workflows: Metrolist's workflows are never kept (only PureMusic's own run in this repo).
@@ -13,6 +13,7 @@
 set -euo pipefail
 
 UPSTREAM_REF="${1:?upstream ref required}"
+UPSTREAM_NAME="${2:-$(git rev-parse --short "$UPSTREAM_REF")}"
 OWN_WORKFLOWS_REGEX='^\.github/workflows/(upstream-sync\.yml)$'
 
 if [ "$(git rev-list --count "HEAD..$UPSTREAM_REF")" = "0" ]; then
@@ -21,7 +22,7 @@ if [ "$(git rev-list --count "HEAD..$UPSTREAM_REF")" = "0" ]; then
 fi
 
 rm -f conflicts.txt
-git merge --no-ff --no-commit "$UPSTREAM_REF" -m "Merge Metrolist $(git rev-parse --short "$UPSTREAM_REF")" || true
+git merge --no-ff --no-commit "$UPSTREAM_REF" -m "Merge Metrolist $UPSTREAM_NAME" || true
 
 # Files the merge left unresolved.
 mapfile -t unresolved < <(git diff --name-only --diff-filter=U)
